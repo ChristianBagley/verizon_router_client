@@ -1,14 +1,58 @@
 # verizon-router-client
 
-Python client for Verizon Fios router APIs (focused on the CR1000A web UI endpoints).
+Python library **and `fios` CLI** for Verizon Fios routers (focused on the
+CR1000A web UI endpoints) — because the stock web UI is slow and cumbersome.
 
 ## Features
 
-- Login/token helpers for the web UI.
+- Login/token helpers for the web UI (reimplements the obfuscated JS auth).
 - Fetch status details (uptime, WAN IPs, DNS servers).
 - Read/write local DNS entries.
 - Read/add/remove port forwarding rules.
-- Parse known device lists.
+- List known devices.
+- A `fios` command-line tool over all of the above, with `--json` output.
+
+## CLI quickstart
+
+```bash
+pip install -e .
+
+# Configure once via env vars (or flags, or a config file — see below)
+export FIOS_PASSWORD='your-router-password'
+
+fios status
+fios dns list
+fios dns add nas 192.168.1.10
+fios dns rm nas
+fios pf list
+fios pf add --name ssh --ip 192.168.1.20 --port 22
+fios pf rm 5
+fios devices
+
+# Anything is scriptable with --json
+fios --json status | jq .wan_ipv4
+```
+
+### Configuration
+
+Settings resolve with the precedence **flags > environment > config file > defaults**:
+
+| Setting    | Flag             | Env var             | Default               |
+|------------|------------------|---------------------|-----------------------|
+| Base URL   | `--url`          | `FIOS_URL`          | `https://192.168.1.1` |
+| Username   | `--username`     | `FIOS_USERNAME`     | `admin`               |
+| Password   | `--password`     | `FIOS_PASSWORD`     | _(prompts)_           |
+| TLS host   | `--tls-hostname` | `FIOS_TLS_HOSTNAME` | `mynetworksettings.com` |
+| CA bundle  | `--ca-cert`      | `FIOS_CA_CERT`      | _(bundled Fios CA)_   |
+
+Optionally, an INI config file at `~/.config/fios/config.ini` (or `$FIOS_CONFIG`):
+
+```ini
+[router]
+url = https://192.168.1.1
+username = admin
+password = your-router-password
+```
 
 ## Install
 
