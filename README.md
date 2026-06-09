@@ -157,6 +157,13 @@ By default the client uses the bundled Verizon Fios root CA (`cert/Verizon Fios 
 and sets the TLS SNI/Host header to `mynetworksettings.com` when the base URL is an IP.
 If your router uses different TLS settings, override `verify_tls` or `tls_hostname`.
 
+## Extending it
+
+See [CAPABILITIES.md](CAPABILITIES.md) for a map of the router endpoints the
+client already uses, the two general-purpose write channels, and a prioritized
+list of candidate features (Wi-Fi, DHCP, reboot, ...) with notes on how to
+discover and wire them.
+
 ## Development
 
 - Python: 3.9+
