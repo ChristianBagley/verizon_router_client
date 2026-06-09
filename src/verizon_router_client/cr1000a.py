@@ -83,6 +83,10 @@ _ADD_ROD_RE = re.compile(
     r'addROD\("(?P<key>[^"]+)",\s*(?P<val>.*?)\);\s*', re.DOTALL
 )
 
+# References to other server pages, used by `discover --crawl` to auto-find
+# config endpoints this client doesn't already know by name.
+_PAGE_REF_RE = re.compile(r"(cgi_[A-Za-z0-9_]+\.js|[A-Za-z0-9_]+\.cgi)")
+
 
 def _strip_wrapping_quotes(s: str) -> str:
     out = s.strip()
@@ -294,6 +298,22 @@ class VerizonRouterClient:
         """
         return self._get(path).text
 
+    @staticmethod
+    def extract_page_refs(text: str) -> list[str]:
+        """Find references to other ``cgi_*.js`` / ``*.cgi`` pages in ``text``.
+
+        Returns normalized absolute paths. Used to crawl outward from known
+        pages and discover endpoints not in the hard-coded candidate list.
+        """
+        refs: set[str] = set()
+        for m in _PAGE_REF_RE.finditer(text):
+            token = m.group(1)
+            if token.endswith(".js"):
+                refs.add(f"/cgi/{token}")
+            else:
+                refs.add(f"/{token}")
+        return sorted(refs)
+
     def probe_page(self, path: str) -> dict[str, Any]:
         """Fetch ``path`` and summarize it without raising on HTTP errors.
 
@@ -327,6 +347,7 @@ class VerizonRouterClient:
             rod_keys=sorted(rod),
             is_config=bool(cfg or rod),
             looks_like_login=looks_like_login,
+            refs=self.extract_page_refs(text),
         )
         return result
 

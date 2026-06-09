@@ -84,12 +84,17 @@ LAN:
 # Probe the built-in list of candidate pages and report what exists
 fios discover
 
-# Save the bodies of every available page for sharing / parser work
-fios discover --dump ./router-dump
+# Best: crawl outward from the UI shell to auto-find pages not in the
+# built-in guess list, and save every available body for parser work
+fios discover --crawl --dump ./router-dump
 
 # Fetch a single arbitrary page
 fios raw /cgi/cgi_lan.js
 ```
+
+`--crawl` follows `cgi_*.js` / `*.cgi` references found in each page (seeded
+from the SPA shell), so it discovers real endpoint names instead of relying on
+the hard-coded candidate list.
 
 `fios discover` reports, per page, whether it exists and how many
 `addCfg`/`addROD` keys it exposes — which is exactly what's needed to write a

@@ -31,7 +31,7 @@ fios devices
 
 # Map what your router actually exposes (for adding new features)
 fios discover
-fios discover --dump ./router-dump   # save page bodies for parser work
+fios discover --crawl --dump ./router-dump   # auto-find + save pages for parser work
 
 # Anything is scriptable with --json
 fios --json status | jq .wan_ipv4

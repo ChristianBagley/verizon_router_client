@@ -297,9 +297,32 @@ def cmd_devices(client: VerizonRouterClient, args: argparse.Namespace) -> int:
     return 0
 
 
+# Extra seed pages for --crawl: the SPA shells that reference the cgi_*.js pages.
+CRAWL_SEEDS = ("/", "/index.html", "/main.html", "/home.html")
+CRAWL_LIMIT = 250
+
+
 def cmd_discover(client: VerizonRouterClient, args: argparse.Namespace) -> int:
-    paths = args.paths if args.paths else list(CANDIDATE_PAGES)
-    results = [client.probe_page(p) for p in paths]
+    seeds = args.paths if args.paths else list(CANDIDATE_PAGES)
+    if args.crawl:
+        seeds = list(dict.fromkeys([*seeds, *CRAWL_SEEDS]))
+
+    results = []
+    seen: set[str] = set()
+    queue = list(seeds)
+    while queue and len(seen) < CRAWL_LIMIT:
+        path = queue.pop(0)
+        if path in seen:
+            continue
+        seen.add(path)
+        res = client.probe_page(path)
+        results.append(res)
+        if args.crawl and res.get("ok"):
+            for ref in res.get("refs", []):
+                if ref not in seen and ref not in queue:
+                    queue.append(ref)
+
+    results.sort(key=lambda r: r["path"])
 
     dump_dir = None
     if args.dump:
@@ -414,6 +437,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_discover.add_argument(
         "--dump", metavar="DIR", help="Save available page bodies to DIR for sharing"
+    )
+    p_discover.add_argument(
+        "--crawl",
+        action="store_true",
+        help="Follow page references to auto-discover endpoints beyond the built-in list",
     )
     p_discover.set_defaults(func=cmd_discover)
 

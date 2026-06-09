@@ -35,6 +35,22 @@ def test_probe_page_detects_login_redirect(client, routes):
     assert res["is_config"] is False
 
 
+def test_extract_page_refs_normalizes_paths():
+    from verizon_router_client.cr1000a import VerizonRouterClient as C
+
+    text = 'load("cgi_lan.js"); post("reboot.cgi"); src=/cgi/cgi_dhcp.js'
+    refs = C.extract_page_refs(text)
+    assert "/cgi/cgi_lan.js" in refs
+    assert "/cgi/cgi_dhcp.js" in refs
+    assert "/reboot.cgi" in refs
+
+
+def test_probe_page_includes_refs(client, routes):
+    routes["/index.html"] = FakeResponse(text='x = "cgi_wireless.js";')
+    res = client.probe_page("/index.html")
+    assert "/cgi/cgi_wireless.js" in res["refs"]
+
+
 def _run(monkeypatch, client, argv):
     monkeypatch.setattr(cli, "_resolve", lambda args: {})
     monkeypatch.setattr(cli, "_make_client", lambda settings: client)
@@ -61,6 +77,22 @@ def test_raw_prints_body(monkeypatch, capsys, client, routes):
     rc = _run(monkeypatch, client, ["raw", "/cgi/cgi_lan.js"])
     assert rc == 0
     assert "addCfg" in capsys.readouterr().out
+
+
+def test_discover_crawl_follows_refs(monkeypatch, capsys, client, routes, dns_js):
+    # Seed page references a page not in any candidate list; crawl should find it.
+    routes["/cgi/cgi_seed.js"] = FakeResponse(text='go("cgi_secret_dhcp.js");')
+    routes["/cgi/cgi_secret_dhcp.js"] = FakeResponse(text=dns_js)
+    # The built-in HTML crawl seeds aren't served by the fake router.
+    for seed in cli.CRAWL_SEEDS:
+        routes[seed] = FakeResponse(status_code=404)
+    rc = _run(
+        monkeypatch, client, ["--json", "discover", "--crawl", "/cgi/cgi_seed.js"]
+    )
+    assert rc == 0
+    data = json.loads(capsys.readouterr().out)
+    paths = {d["path"] for d in data}
+    assert "/cgi/cgi_secret_dhcp.js" in paths
 
 
 def test_discover_dump_writes_files(monkeypatch, tmp_path, client, routes, dns_js):
