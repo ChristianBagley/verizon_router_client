@@ -13,6 +13,9 @@ from urllib.parse import urlparse
 import requests
 import urllib3
 
+from .errors import FiosAuthError, FiosError, FiosParseError, FiosResponseError
+from .models import Device, DnsEntry, PortForwardRule, RouterStatus
+
 _DEFAULT_CA_CERT = (
     Path(__file__).resolve().parent / "cert" / "Verizon Fios Root CA.pem"
 )
@@ -147,7 +150,7 @@ class VerizonRouterClient:
         data = self.login_status()
         token = data.get("loginToken")
         if not isinstance(token, str) or len(token) != 32:
-            raise RuntimeError(f"Missing/invalid loginToken in loginStatus: {data}")
+            raise FiosAuthError(f"Missing/invalid loginToken in loginStatus: {data}")
         return token.lower()
 
     def login(
@@ -189,8 +192,9 @@ class VerizonRouterClient:
         cfg = {key: entry.val for key, entry in cfg_entries.items()}
         if not cfg:
             # Often indicates you were served a login page / redirect JS instead of cfg JS.
-            raise RuntimeError(
-                "No addCfg() entries found in /cgi/cgi_dns_server.js response."
+            raise FiosParseError(
+                "No addCfg() entries found in /cgi/cgi_dns_server.js response. "
+                "Are you logged in?"
             )
         return cfg
 
@@ -237,6 +241,37 @@ class VerizonRouterClient:
                 rows.append({"idx": idx, "name": name, "ip": ip})
         return rows
 
+    def list_dns_entries(self, family: int = 4) -> list[DnsEntry]:
+        """Return local DNS overrides as :class:`DnsEntry` objects.
+
+        ``family`` is 4 (default) or 6.
+        """
+        if family == 4:
+            rows = self.get_dns_entries_v4()
+        elif family == 6:
+            rows = self.get_dns_entries_v6()
+        else:
+            raise ValueError("family must be 4 or 6")
+        return [
+            DnsEntry(idx=r["idx"], name=r["name"], ip=r["ip"], family=family)
+            for r in rows
+        ]
+
+    def list_port_forwards(self) -> list[PortForwardRule]:
+        """Return configured port-forwarding rules as :class:`PortForwardRule`."""
+        settings = self.get_port_forwarding_settings()
+        entries = settings.get("portforwardings") or []
+        return [
+            PortForwardRule.from_raw(e) for e in entries if isinstance(e, dict)
+        ]
+
+    def list_devices(
+        self, *, sysauth_cookie_value: str | None = None
+    ) -> list[Device]:
+        """Return known devices as :class:`Device` objects."""
+        raw = self.fetch_known_devices(sysauth_cookie_value=sysauth_cookie_value)
+        return [Device.from_raw(d) for d in raw if isinstance(d, dict)]
+
     def _url(self, path: str) -> str:
         return f"{self.base_url.rstrip('/')}/{path.lstrip('/')}"
 
@@ -273,7 +308,7 @@ class VerizonRouterClient:
             return int(uptime)
         if isinstance(uptime, int):
             return uptime
-        raise RuntimeError(f"Unexpected uptime value: {uptime!r}")
+        raise FiosParseError(f"Unexpected uptime value: {uptime!r}")
 
     def get_wan_ipv4(self) -> str | None:
         rod, _cfg = self.fetch_status()
@@ -292,6 +327,38 @@ class VerizonRouterClient:
             return []
         return [x for x in v.val.split() if x]
 
+    @staticmethod
+    def _parse_uptime(rod: dict[str, Any]) -> int | None:
+        uptime = rod.get("uptime")
+        if isinstance(uptime, str) and uptime.isdigit():
+            return int(uptime)
+        if isinstance(uptime, int):
+            return uptime
+        return None
+
+    def get_status(self) -> RouterStatus:
+        """Return a :class:`RouterStatus` snapshot from a single status fetch.
+
+        Prefer this over the individual ``get_wan_*`` / ``get_uptime_*``
+        helpers when you need more than one field: those each perform their
+        own HTTP request, while this fetches ``/cgi/cgi_status.js`` once.
+        """
+        rod, cfg = self.fetch_status()
+
+        wan4 = rod.get("get_wan4_ip")
+        wan6 = rod.get("cgi_wan_ip6_addr")
+        dns = cfg.get("wan_ip4_dns")
+        dns_servers = (
+            [x for x in dns.val.split() if x] if dns and dns.val.strip() else []
+        )
+
+        return RouterStatus(
+            uptime_seconds=self._parse_uptime(rod),
+            wan_ipv4=wan4 if isinstance(wan4, str) and wan4 else None,
+            wan_ipv6=wan6 if isinstance(wan6, str) and wan6 else None,
+            wan_dns_servers=dns_servers,
+        )
+
     def fetch_status(self) -> tuple[dict[str, Any], dict[str, CfgEntry]]:
         """
         GET /cgi/cgi_status.js and parse:
@@ -302,7 +369,9 @@ class VerizonRouterClient:
         rod = self._parse_addrod(text)
         cfg = self._parse_addcfg(text)
         if not rod and not cfg:
-            raise RuntimeError("No addROD/addCfg entries found in /cgi/cgi_status.js")
+            raise FiosParseError(
+                "No addROD/addCfg entries found in /cgi/cgi_status.js"
+            )
         return rod, cfg
 
     def fetch_port_forwarding(self) -> dict[str, Any]:
@@ -312,7 +381,7 @@ class VerizonRouterClient:
         text = self._get("/cgi/cgi_firewall_port_forward.js").text
         rod = self._parse_addrod(text)
         if not rod:
-            raise RuntimeError(
+            raise FiosParseError(
                 "No addROD() entries found in /cgi/cgi_firewall_port_forward.js"
             )
         return rod
@@ -325,12 +394,12 @@ class VerizonRouterClient:
 
         portforwardings = rod.get("portforwardings")
         if not isinstance(portforwardings, dict):
-            raise RuntimeError(
+            raise FiosParseError(
                 f"Unexpected portforwardings payload: {type(portforwardings)}"
             )
         entries = portforwardings.get("portforwardings")
         if not isinstance(entries, list):
-            raise RuntimeError(
+            raise FiosParseError(
                 f"Unexpected portforwardings list: {type(entries)}"
             )
 
@@ -340,7 +409,7 @@ class VerizonRouterClient:
         elif isinstance(upnp, list):
             upnp_entries = [entry for entry in upnp if entry is not None]
         else:
-            raise RuntimeError(
+            raise FiosParseError(
                 f"Unexpected upnpportforwardings payload: {type(upnp)}"
             )
 
@@ -350,7 +419,7 @@ class VerizonRouterClient:
         elif isinstance(readonly, list):
             readonly_entries = [entry for entry in readonly if entry is not None]
         else:
-            raise RuntimeError(
+            raise FiosParseError(
                 f"Unexpected readonly_portforwardings payload: {type(readonly)}"
             )
 
@@ -390,7 +459,7 @@ class VerizonRouterClient:
     def login_status(self) -> dict[str, Any]:
         data = self._get("/loginStatus.cgi").json()
         if not isinstance(data, dict):
-            raise RuntimeError(f"Unexpected loginStatus.cgi JSON: {type(data)}")
+            raise FiosParseError(f"Unexpected loginStatus.cgi JSON: {type(data)}")
         return data
 
     def get_apply_token(self) -> str:
@@ -400,7 +469,7 @@ class VerizonRouterClient:
         tok = self.login_status().get("token")
         if isinstance(tok, str) and tok:
             return tok
-        raise RuntimeError(
+        raise FiosAuthError(
             "No non-empty apply token in loginStatus.cgi. "
             "After login, check loginStatus.cgi again; if still empty, the token is likely loaded from another endpoint/page."
         )
@@ -457,7 +526,7 @@ class VerizonRouterClient:
             dest_port=dest_port,
         )
         if rule_id is None:
-            raise RuntimeError(
+            raise FiosResponseError(
                 f"Port forward created but rule id not found. Response: {response!r}"
             )
         return rule_id
@@ -562,7 +631,7 @@ class VerizonRouterClient:
         text = self._get("/cgi/cgi_dns_server.js").text
         cfg = self._parse_addcfg(text)
         if not cfg:
-            raise RuntimeError("No addCfg() entries found in /cgi/cgi_dns_server.js")
+            raise FiosParseError("No addCfg() entries found in /cgi/cgi_dns_server.js")
         return cfg
 
     # ---- read helpers ----
@@ -600,12 +669,12 @@ class VerizonRouterClient:
                 slot = i
                 break
         if slot is None:
-            raise RuntimeError("No empty dns_nameN slots available (0..63).")
+            raise FiosError("No empty dns_nameN slots available (0..63).")
 
         name_entry = cfg.get(f"dns_name{slot}")
         ip_entry = cfg.get(f"dns_ip{slot}")
         if not name_entry or not ip_entry:
-            raise RuntimeError(f"Missing cfg entries for slot {slot}.")
+            raise FiosParseError(f"Missing cfg entries for slot {slot}.")
 
         self._apply_dnsmasq_reload(
             {
@@ -624,7 +693,7 @@ class VerizonRouterClient:
         name_entry = cfg.get(f"dns_name{slot}")
         ip_entry = cfg.get(f"dns_ip{slot}")
         if not name_entry or not ip_entry:
-            raise RuntimeError(f"Missing cfg entries for slot {slot}.")
+            raise FiosParseError(f"Missing cfg entries for slot {slot}.")
 
         # Clearing both fields matches the UI’s “edit then apply” model.
         self._apply_dnsmasq_reload({ip_entry.enc_name: "", name_entry.enc_name: ""})
@@ -637,7 +706,7 @@ class VerizonRouterClient:
         name_entry = cfg.get(f"dns_ipv6_name{slot}")
         ip_entry = cfg.get(f"dns_ipv6_ip{slot}")
         if not name_entry or not ip_entry:
-            raise RuntimeError(f"Missing cfg entries for slot {slot}.")
+            raise FiosParseError(f"Missing cfg entries for slot {slot}.")
 
         self._apply_dnsmasq_reload({ip_entry.enc_name: "", name_entry.enc_name: ""})
 
@@ -747,7 +816,7 @@ class VerizonRouterClient:
         devices = payload.get("known_devices", [])
         if isinstance(devices, list):
             return devices
-        raise RuntimeError(f"Unexpected known_devices type: {type(devices)}")
+        raise FiosParseError(f"Unexpected known_devices type: {type(devices)}")
 
     def fetch_known_devices(
         self, *, sysauth_cookie_value: str | None = None
