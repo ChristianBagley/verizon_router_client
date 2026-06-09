@@ -13,7 +13,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-operator = ["kopf", "kubernetes"]
+dev = ["pytest>=7.0"]
 
 [build-system]
 requires = ["uv_build>=0.8.15,<0.9.0"]
