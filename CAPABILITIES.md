@@ -77,7 +77,26 @@ These follow the observed `cgi/cgi_*.js` (read) + `apply_abstract.cgi`/`db.cgi`
 
 ## How to discover more (needs a live router)
 
-From a machine on the LAN, logged into the router UI:
+The fastest path is the built-in discovery command, run from a machine on the
+LAN:
+
+```bash
+# Probe the built-in list of candidate pages and report what exists
+fios discover
+
+# Save the bodies of every available page for sharing / parser work
+fios discover --dump ./router-dump
+
+# Fetch a single arbitrary page
+fios raw /cgi/cgi_lan.js
+```
+
+`fios discover` reports, per page, whether it exists and how many
+`addCfg`/`addROD` keys it exposes — which is exactly what's needed to write a
+parser. **Review dumps before sharing**; pages like Wi-Fi config may contain
+passwords.
+
+You can also explore manually from the logged-in UI:
 
 1. **Browser DevTools → Network tab.** Open each settings page in the UI and
    watch which `cgi/cgi_*.js` it fetches and which `apply_abstract.cgi` /

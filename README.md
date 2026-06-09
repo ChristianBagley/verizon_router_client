@@ -29,6 +29,10 @@ fios pf add --name ssh --ip 192.168.1.20 --port 22
 fios pf rm 5
 fios devices
 
+# Map what your router actually exposes (for adding new features)
+fios discover
+fios discover --dump ./router-dump   # save page bodies for parser work
+
 # Anything is scriptable with --json
 fios --json status | jq .wan_ipv4
 ```

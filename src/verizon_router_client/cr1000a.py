@@ -285,6 +285,51 @@ class VerizonRouterClient:
         r.raise_for_status()
         return r
 
+    # ---- discovery ----
+    def get_page_text(self, path: str) -> str:
+        """Authenticated GET of an arbitrary path, returning the body text.
+
+        Useful for exploring config pages this client does not yet model.
+        Requires an active (logged-in) session for protected pages.
+        """
+        return self._get(path).text
+
+    def probe_page(self, path: str) -> dict[str, Any]:
+        """Fetch ``path`` and summarize it without raising on HTTP errors.
+
+        Returns a dict describing whether the page exists and what config it
+        exposes (the ``addCfg``/``addROD`` keys). Intended to map which
+        endpoints a given firmware actually serves. Never raises for ordinary
+        HTTP/transport failures — those are reported in the result.
+        """
+        result: dict[str, Any] = {"path": path, "ok": False, "status": None}
+        try:
+            text = self.get_page_text(path)
+        except requests.HTTPError as exc:
+            resp = exc.response
+            result["status"] = resp.status_code if resp is not None else None
+            result["error"] = str(exc)
+            return result
+        except requests.RequestException as exc:
+            result["error"] = str(exc)
+            return result
+
+        cfg = self._parse_addcfg(text)
+        rod = self._parse_addrod(text)
+        looks_like_login = (not cfg and not rod) and (
+            "loginToken" in text or "login.cgi" in text
+        )
+        result.update(
+            ok=True,
+            status=200,
+            bytes=len(text),
+            cfg_keys=sorted(cfg),
+            rod_keys=sorted(rod),
+            is_config=bool(cfg or rod),
+            looks_like_login=looks_like_login,
+        )
+        return result
+
     @staticmethod
     def _parse_addcfg(text: str) -> dict[str, CfgEntry]:
         cfg: dict[str, CfgEntry] = {}

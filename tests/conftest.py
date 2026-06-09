@@ -20,9 +20,10 @@ from verizon_router_client.cr1000a import VerizonRouterClient  # noqa: E402
 class FakeResponse:
     """Minimal stand-in for requests.Response."""
 
-    def __init__(self, text: str = "", json_data=None):
+    def __init__(self, text: str = "", json_data=None, status_code: int = 200):
         self.text = text
         self._json = json_data
+        self.status_code = status_code
 
     def json(self):
         if self._json is None:
@@ -30,6 +31,10 @@ class FakeResponse:
         return self._json
 
     def raise_for_status(self):
+        if self.status_code >= 400:
+            import requests
+
+            raise requests.HTTPError(f"HTTP {self.status_code}", response=self)
         return None
 
 

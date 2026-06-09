@@ -37,6 +37,35 @@ from .errors import FiosError
 DEFAULT_URL = "https://192.168.1.1"
 DEFAULT_USERNAME = "admin"
 
+# Candidate config pages to probe with `fios discover`. The first four are
+# confirmed in use; the rest are educated guesses based on the router's naming
+# convention (see CAPABILITIES.md). A 404 simply means "not this name".
+CANDIDATE_PAGES = (
+    "/cgi/cgi_status.js",
+    "/cgi/cgi_dns_server.js",
+    "/cgi/cgi_firewall_port_forward.js",
+    "/cgi/cgi_owl.js",
+    "/cgi/cgi_lan.js",
+    "/cgi/cgi_dhcp.js",
+    "/cgi/cgi_dhcp_server.js",
+    "/cgi/cgi_dhcp_static.js",
+    "/cgi/cgi_wireless.js",
+    "/cgi/cgi_wifi.js",
+    "/cgi/cgi_wireless_basic.js",
+    "/cgi/cgi_wan.js",
+    "/cgi/cgi_wan_ipv6.js",
+    "/cgi/cgi_ipv6.js",
+    "/cgi/cgi_routing.js",
+    "/cgi/cgi_static_route.js",
+    "/cgi/cgi_firewall.js",
+    "/cgi/cgi_port_trigger.js",
+    "/cgi/cgi_upnp.js",
+    "/cgi/cgi_ddns.js",
+    "/cgi/cgi_parental.js",
+    "/cgi/cgi_sysinfo.js",
+    "/cgi/cgi_system.js",
+)
+
 
 def _config_path() -> Path:
     env = os.environ.get("FIOS_CONFIG")
@@ -268,6 +297,60 @@ def cmd_devices(client: VerizonRouterClient, args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_discover(client: VerizonRouterClient, args: argparse.Namespace) -> int:
+    paths = args.paths if args.paths else list(CANDIDATE_PAGES)
+    results = [client.probe_page(p) for p in paths]
+
+    dump_dir = None
+    if args.dump:
+        dump_dir = Path(args.dump)
+        dump_dir.mkdir(parents=True, exist_ok=True)
+        for res in results:
+            if res.get("ok"):
+                name = res["path"].strip("/").replace("/", "_")
+                text = client.get_page_text(res["path"])
+                (dump_dir / name).write_text(text)
+        (dump_dir / "_summary.json").write_text(json.dumps(results, indent=2))
+
+    if args.json:
+        _emit(results, as_json=True)
+        return 0
+
+    rows = []
+    for res in results:
+        if not res.get("ok"):
+            note = f"unavailable ({res.get('status') or res.get('error', '?')})"
+            rows.append([res["path"], "-", "-", note])
+            continue
+        if res.get("looks_like_login"):
+            note = "login page (not authed?)"
+        elif res.get("is_config"):
+            note = "config"
+        else:
+            note = "no addCfg/addROD"
+        rows.append(
+            [
+                res["path"],
+                str(len(res.get("cfg_keys", []))),
+                str(len(res.get("rod_keys", []))),
+                note,
+            ]
+        )
+    _print_table(["Page", "cfg", "rod", "Note"], rows)
+    if dump_dir is not None:
+        print(f"\nDumped available pages to {dump_dir}/")
+    print(
+        "\nShare the dumped files (or --json output) to wire up the matching "
+        "features.\nReview dumps for secrets before sharing (Wi-Fi passwords, etc.)."
+    )
+    return 0
+
+
+def cmd_raw(client: VerizonRouterClient, args: argparse.Namespace) -> int:
+    print(client.get_page_text(args.path))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fios",
@@ -321,6 +404,22 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_devices = sub.add_parser("devices", help="List known devices")
     p_devices.set_defaults(func=cmd_devices)
+
+    p_discover = sub.add_parser(
+        "discover",
+        help="Probe candidate config pages to map what this router exposes",
+    )
+    p_discover.add_argument(
+        "paths", nargs="*", help="Specific paths to probe (default: built-in list)"
+    )
+    p_discover.add_argument(
+        "--dump", metavar="DIR", help="Save available page bodies to DIR for sharing"
+    )
+    p_discover.set_defaults(func=cmd_discover)
+
+    p_raw = sub.add_parser("raw", help="Fetch and print an arbitrary page")
+    p_raw.add_argument("path", help="e.g. /cgi/cgi_lan.js")
+    p_raw.set_defaults(func=cmd_raw)
 
     return parser
 
